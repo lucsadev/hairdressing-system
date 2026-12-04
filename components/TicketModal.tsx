@@ -62,8 +62,6 @@ export function TicketModal({
   const [saving, setSaving] = useState(false)
   const isMobile = useMediaQuery('(max-width: 500px)')
 
-  const isCashRegisterOpen = currentRegister?.status === 'open'
-
   // Payment method: cash or card
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'card'>(ticket?.payment_method || 'cash')
 
@@ -310,7 +308,7 @@ export function TicketModal({
                         }
                       }
                     }}
-                    data={[...new Set(services.filter(s => s.is_active !== false).map(s => s.name))]}
+                    data={services.filter(s => s.is_active !== false).map(s => s.name)}
                     size="xs"
                     placeholder="Servicio o descripción..."
                     comboboxProps={{ withinPortal: false }}
@@ -382,7 +380,7 @@ export function TicketModal({
                             }
                           }
                         }}
-                        data={[...new Set(services.filter(s => s.is_active !== false).map(s => s.name))]}
+                        data={services.filter(s => s.is_active !== false).map(s => s.name)}
                         size="xs"
                         placeholder="Servicio o descripción..."
                         comboboxProps={{ withinPortal: false }}
@@ -476,8 +474,26 @@ export function TicketModal({
                 color="green"
                 onClick={handleSave}
                 loading={saving}
-                disabled={items.length === 0 || !hasValidAmount}
+                disabled={items.length === 0}
                 size="sm"
+              >
+                {mode === 'edit' ? 'Actualizar Ticket' : 'Guardar Ticket'}
+              </Button>
+            </Group>
+            {mode === 'edit' && ticket && ticket.status !== 'completed' && (
+              <Button
+                color="blue"
+                variant="filled"
+                fullWidth
+                size="sm"
+                onClick={async () => {
+                  if (!ticket) return
+                  const result = await updateTicket(ticket.id, { status: 'completed' })
+                  if (!result.error) {
+                    onTicketUpdated?.()
+                    onClose()
+                  }
+                }}
               >
                 {mode === 'edit' ? 'Actualizar Ticket' : 'Guardar Ticket'}
               </Button>
@@ -531,47 +547,21 @@ export function TicketModal({
           <Group justify="space-between">
             <Box>
               {mode === 'edit' && ticket && ticket.status !== 'completed' && (
-                <>
-                  {!isCashRegisterOpen && (
-                    <Text c="red" fw={600} size="sm" mb="xs">
-                      No se puede cobrar porque no hay caja abierta
-                    </Text>
-                  )}
-                  <Button
-                    color="blue"
-                    variant="filled"
-                    disabled={!isCashRegisterOpen || !hasValidAmount}
-                    onClick={async () => {
-                      if (!ticket) return
-                      // Save any changes (items, payment method, total) + mark as completed
-                      const itemPayload = items.map(({ id, service_id, unit_price, subtotal, is_extra, custom_name, staff_id }) => ({
-                        service_id,
-                        unit_price,
-                        subtotal,
-                        is_extra,
-                        custom_name,
-                        staff_id: staff_id || null
-                      }))
-                      const result = await updateTicket(ticket.id, {
-                        payment_method: paymentMethod,
-                        total_amount: total,
-                        status: 'completed',
-                        items: itemPayload
-                      })
-                      if (!result.error) {
-                        // Refresh cash register for today
-                        const today = dayjs().format('YYYY-MM-DD')
-                        await fetchOrCreateRegister(today)
-                        await refreshRegister(today)
-                        onTicketUpdated?.()
-                        onClose()
-                      }
-                    }}
-                    size="sm"
-                  >
-                    Cobrar
-                  </Button>
-                </>
+                <Button
+                  color="blue"
+                  variant="filled"
+                  onClick={async () => {
+                    if (!ticket) return
+                    const result = await updateTicket(ticket.id, { status: 'completed' })
+                    if (!result.error) {
+                      onTicketUpdated?.()
+                      onClose()
+                    }
+                  }}
+                  size="sm"
+                >
+                  Marcar como Completado
+                </Button>
               )}
             </Box>
             <Group>
@@ -582,7 +572,7 @@ export function TicketModal({
                 color="green"
                 onClick={handleSave}
                 loading={saving}
-                disabled={items.length === 0 || !hasValidAmount}
+                disabled={items.length === 0}
               >
                 {mode === 'edit' ? 'Actualizar Ticket' : 'Guardar Ticket'}
               </Button>
