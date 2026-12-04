@@ -11,6 +11,8 @@ import {
 import { useMediaQuery } from '@mantine/hooks'
 import { IconTrash, IconPlus } from '@tabler/icons-react'
 import { useAppointmentStore, Service, Appointment, Ticket, TicketItem } from '@/store/appointmentStore'
+import { useCashRegisterStore } from '@/store/cashRegisterStore'
+import dayjs from 'dayjs'
 
 interface TicketItemInput {
   id: string
@@ -56,6 +58,7 @@ export function TicketModal({
   onTicketUpdated,
 }: TicketModalProps) {
   const { createTicket, updateTicket, services, staff } = useAppointmentStore()
+  const { fetchOrCreateRegister, refreshRegister, currentRegister } = useCashRegisterStore()
   const [saving, setSaving] = useState(false)
   const isMobile = useMediaQuery('(max-width: 500px)')
 
@@ -128,7 +131,7 @@ export function TicketModal({
 
       setItems(appointmentItems)
     }
-  }, [opened, mode, ticket, clientId, selectedDate, appointments, services, service, paymentMethod])
+  }, [opened, mode, ticket, clientId, selectedDate, appointments, services, service])
 
   // Add extra item
   const addExtraItem = () => {
@@ -163,6 +166,8 @@ export function TicketModal({
   const total = useMemo(() => {
     return items.reduce((sum, item) => sum + item.subtotal, 0)
   }, [items])
+
+  const hasValidAmount = total > 0
 
   // Handle payment method change - update all service items prices
   const handlePaymentMethodChange = (method: 'cash' | 'card') => {
@@ -451,6 +456,13 @@ export function TicketModal({
           </Group>
         </Box>
 
+        {/* Amount error */}
+        {items.length > 0 && !hasValidAmount && (
+          <Text c="red" fw={600} size="sm" ta="center">
+            El monto total debe ser mayor a $0
+          </Text>
+        )}
+
         {/* Actions */}
         {isMobile ? (
           <Stack gap="xs">
@@ -483,8 +495,52 @@ export function TicketModal({
                   }
                 }}
               >
-                Marcar como Completado
+                {mode === 'edit' ? 'Actualizar Ticket' : 'Guardar Ticket'}
               </Button>
+            </Group>
+            {mode === 'edit' && ticket && ticket.status !== 'completed' && (
+              <>
+                {!isCashRegisterOpen && (
+                  <Text c="red" fw={600} size="sm" ta="center">
+                    No se puede cobrar porque no hay caja abierta
+                  </Text>
+                )}
+                <Button
+                  color="blue"
+                  variant="filled"
+                  fullWidth
+                  size="sm"
+                  disabled={!isCashRegisterOpen || !hasValidAmount}
+                  onClick={async () => {
+                    if (!ticket) return
+                    // Save any changes (items, payment method, total) + mark as completed
+                    const itemPayload = items.map(({ id, service_id, unit_price, subtotal, is_extra, custom_name, staff_id }) => ({
+                      service_id,
+                      unit_price,
+                      subtotal,
+                      is_extra,
+                      custom_name,
+                      staff_id: staff_id || null
+                    }))
+                    const result = await updateTicket(ticket.id, {
+                      payment_method: paymentMethod,
+                      total_amount: total,
+                      status: 'completed',
+                      items: itemPayload
+                    })
+                    if (!result.error) {
+                      // Refresh cash register for today
+                      const today = dayjs().format('YYYY-MM-DD')
+                      await fetchOrCreateRegister(today)
+                      await refreshRegister(today)
+                      onTicketUpdated?.()
+                      onClose()
+                    }
+                  }}
+                >
+                  Cobrar
+                </Button>
+              </>
             )}
           </Stack>
         ) : (
