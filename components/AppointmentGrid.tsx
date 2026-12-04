@@ -39,6 +39,7 @@ import {
 } from "@/store/appointmentStore";
 import { TicketModal } from "./TicketModal";
 import { useAuthStore } from "@/store/authStore";
+import { useSettingsStore } from "@/store/settingsStore";
 import { toArgentinaDate, parseLocalTime, formatShortLocalDate, addDays } from "@/store/dateUtils";
 import { database } from "@/lib/insforge";
 
@@ -123,6 +124,8 @@ function AppointmentBlock({
   const [pointerDownOnResizeHandle, setPointerDownOnResizeHandle] =
     useState(false);
   const hasMovementRef = useRef(false);
+  const dragEnabled = useSettingsStore((s) => s.turnos.dragEnabled);
+  const resizeEnabled = useSettingsStore((s) => s.turnos.resizeEnabled);
   const service = appointment.services;
   const color = service?.color || "#1971c2";
 
@@ -160,12 +163,13 @@ function AppointmentBlock({
 
   return (
     <Box
-      draggable
+      draggable={dragEnabled}
       onClick={handleBoxClick}
       onDragStart={handleDragStart}
       onDragEnd={() => setIsDragging(false)}
       onTouchStart={(e: React.TouchEvent) => {
         hasMovementRef.current = false;
+        if (!dragEnabled) return;
         const touch = e.touches[0];
         setIsDragging(true);
         onTouchDragStart(
@@ -176,6 +180,11 @@ function AppointmentBlock({
         );
       }}
       onTouchMove={(e: React.TouchEvent) => {
+        if (!dragEnabled) {
+          // Finger moved: not a tap anymore, so don't open the modal on touchend
+          hasMovementRef.current = true;
+          return;
+        }
         e.preventDefault();
         hasMovementRef.current = true;
         const touch = e.touches[0];
@@ -184,6 +193,13 @@ function AppointmentBlock({
       onTouchEnd={(e: React.TouchEvent) => {
         e.preventDefault();
         e.stopPropagation();
+        if (!dragEnabled) {
+          // If it was a tap (not a drag), open the edit modal
+          if (!hasMovementRef.current) {
+            onClick(appointment);
+          }
+          return;
+        }
         const touch = e.changedTouches[0];
         onTouchDragEnd(touch.clientX, touch.clientY);
         setIsDragging(false);
@@ -202,7 +218,7 @@ function AppointmentBlock({
         borderRadius: 4,
         padding: 4,
         opacity: isDragging || isTouchDragging ? 0.5 : 1,
-        cursor: "grab",
+        cursor: dragEnabled ? "grab" : "pointer",
         color: "#fff",
         fontSize: 10,
         overflow: "visible",
@@ -215,6 +231,7 @@ function AppointmentBlock({
       }}
     >
       {/* Top resize handle */}
+      {resizeEnabled && (
       <Box
         style={{
           position: "absolute",
@@ -288,8 +305,10 @@ function AppointmentBlock({
           }}
         />
       </Box>
+      )}
 
       {/* Drag handle icon */}
+      {dragEnabled && (
       <Box
         style={{
           position: "absolute",
@@ -302,6 +321,7 @@ function AppointmentBlock({
       >
         <IconGripVertical size={14} style={{ opacity: 0.8 }} />
       </Box>
+      )}
       <Text fw={600} size="xs" lineClamp={1}>
         {appointment.clients?.name || "Sin cliente"}
       </Text>
@@ -311,6 +331,7 @@ function AppointmentBlock({
       </Text>
 
       {/* Bottom resize handle */}
+      {resizeEnabled && (
       <Box
         style={{
           position: "absolute",
@@ -384,6 +405,7 @@ function AppointmentBlock({
           }}
         />
       </Box>
+      )}
     </Box>
   );
 }
@@ -472,6 +494,7 @@ function GridCell({
   const [dragTargetForDrop, setDragTargetForDrop] = useState<string | null>(
     null,
   );
+  const resizeEnabled = useSettingsStore((s) => s.turnos.resizeEnabled);
 
   const cellAppointments = appointments.filter(
     (apt) => apt.staff_id === staff.id,
@@ -674,6 +697,7 @@ function GridCell({
               }}
             >
               {/* Top resize handle */}
+              {resizeEnabled && (
               <Box
                 style={{
                   position: "absolute",
@@ -717,6 +741,7 @@ function GridCell({
                   (window as any).__blockedSlotResizeOriginalEnd = slot.end_time;
                 }}
               />
+              )}
 
               <Text size="xs" c="white" lineClamp={1}>
                 Bloqueado
@@ -737,6 +762,7 @@ function GridCell({
               </ActionIcon>
 
               {/* Bottom resize handle */}
+              {resizeEnabled && (
               <Box
                 style={{
                   position: "absolute",
@@ -780,6 +806,7 @@ function GridCell({
                   (window as any).__blockedSlotResizeOriginalEnd = slot.end_time;
                 }}
               />
+              )}
             </Box>
           );
         })}
@@ -1075,6 +1102,7 @@ export function AppointmentGrid() {
 
   const isMobile = useMediaQuery("(max-width: 500px)");
   const [isClient, setIsClient] = useState(false);
+  const allowPast = useSettingsStore((s) => s.turnos.allowPast);
 
   useEffect(() => {
     setIsClient(true);
@@ -1753,7 +1781,7 @@ export function AppointmentGrid() {
     console.log('handleCreateAppointment - newAppointment:', newApt);
     console.log('handleCreateAppointment - services:', services);
 
-    if (isAppointmentInPast()) {
+    if (!allowPast && isAppointmentInPast()) {
       closeModal();
       notifications.show({
         title: "Fecha inválida",

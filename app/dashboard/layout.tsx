@@ -8,6 +8,7 @@ import 'dayjs/locale/es'
 import { useMediaQuery } from '@mantine/hooks'
 import { Sidebar } from '@/components/Sidebar'
 import { useAuthStore } from '@/store/authStore'
+import { useSettingsStore } from '@/store/settingsStore'
 import { useAppointmentStore } from '@/store/appointmentStore'
 import { formatFullLocalDate, addDays } from '@/store/dateUtils'
 import { BirthdayModal } from '@/components/BirthdayModal'
@@ -30,6 +31,12 @@ export default function DashboardLayout({
   useEffect(() => {
     setIsClient(true)
   }, [])
+
+  // Load persisted settings (localStorage) after mount to avoid SSR hydration mismatch
+  const hydrateTurnos = useSettingsStore((s) => s.hydrateTurnos)
+  useEffect(() => {
+    hydrateTurnos()
+  }, [hydrateTurnos])
 
   useEffect(() => {
     if (initialized && !user) {

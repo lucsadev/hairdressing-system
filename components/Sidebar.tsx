@@ -3,7 +3,7 @@
 import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
 import { Box, Stack, Text, Button } from "@mantine/core";
-import { IconCalendar, IconReceipt, IconListDetails, IconScissors, IconUsers, IconUser, IconPackage, IconShoppingCart, IconCash, IconHistory } from "@tabler/icons-react";
+import { IconCalendar, IconReceipt, IconListDetails, IconScissors, IconUsers, IconUser, IconPackage, IconShoppingCart, IconCash, IconHistory, IconSettings } from "@tabler/icons-react";
 import { useAuthStore } from "@/store/authStore";
 
 const adminNavItems = [
@@ -26,6 +26,11 @@ const baseNavItems = [
   { label: "Tickets", href: "/dashboard/tickets", icon: IconReceipt },
 ];
 
+// Visible to all users, always rendered last
+const configNavItems = [
+  { label: "Configuración", href: "/dashboard/configuracion", icon: IconSettings },
+];
+
 interface SidebarProps {
   onNavigate?: () => void;
   isDrawer?: boolean;
@@ -40,8 +45,8 @@ export function Sidebar({ onNavigate, isDrawer }: SidebarProps) {
   // Only show admin routes to ADMIN users, clients visible to all
   const navItems =
     user?.role === "ADMIN"
-      ? [...baseNavItems, ...allUsersNavItems, ...adminNavItems]
-      : [...baseNavItems, ...allUsersNavItems];
+      ? [...baseNavItems, ...allUsersNavItems, ...adminNavItems, ...configNavItems]
+      : [...baseNavItems, ...allUsersNavItems, ...configNavItems];
 
   const handleSignOut = async () => {
     await signOut();
