@@ -5,7 +5,8 @@ import { Box, Table, Button, Group, Title, Text, ActionIcon, Modal, Stack, TextI
 import { notifications } from '@mantine/notifications'
 import { useMediaQuery } from '@mantine/hooks'
 import { useDisclosure } from '@mantine/hooks'
-import { database, auth } from '@/lib/insforge'
+import { database, auth, getSessionToken, setSessionToken } from '@/lib/supabase'
+import { client } from '@/lib/client'
 import { IconPlus } from '@tabler/icons-react'
 
 interface Profile {
@@ -66,12 +67,36 @@ export function UsuariosTable() {
   const handleSave = async () => {
     if (!form.email || !form.password) return
 
+    // Capture the admin's session BEFORE signUp: with Confirm-email OFF the
+    // shared client adopts the new user's session, hijacking the admin's.
+    const { data: prev } = await client.auth.getSession()
+    let signUpHadSession = false
+
+    // Restore the admin's session on the shared client and the module token/cookie.
+    const restoreAdminSession = async () => {
+      if (prev.session) {
+        try {
+          await client.auth.setSession(prev.session)
+          setSessionToken(prev.session.access_token, prev.session.refresh_token)
+        } catch (err) {
+          console.error('Failed to restore admin session:', err)
+        }
+      } else if (signUpHadSession) {
+        // No previous session to restore — clear the new user's hijacked session.
+        try { await client.auth.signOut({ scope: 'local' }) } catch { /* nothing to clear */ }
+      }
+    }
+
     try {
       // Step 1: Create user in Auth
       const { data: authData, error: authError } = await auth.signUp({
         email: form.email,
         password: form.password
       })
+      signUpHadSession = !!authData?.accessToken
+      // Restore immediately so the profile insert below runs as the admin
+      // (RLS profiles_insert_admin requires the ADMIN's token).
+      await restoreAdminSession()
 
       if (authError) {
         console.error('Error creating auth user:', authError)
@@ -103,11 +128,19 @@ export function UsuariosTable() {
       }
 
       closeModal()
-      notifications.show({ color: 'green', title: 'Éxito', message: 'Usuario creado correctamente' })
+      if (authData.accessToken) {
+        notifications.show({ color: 'green', title: 'Éxito', message: 'Usuario creado correctamente' })
+      } else {
+        // Email confirmation is ON: the user exists but cannot sign in yet.
+        notifications.show({ color: 'yellow', title: 'Aviso', message: 'Usuario creado. Debe confirmar su email antes de poder iniciar sesión.' })
+      }
       fetchProfiles()
     } catch (err: any) {
       console.error('Error saving:', err)
       notifications.show({ color: 'red', title: 'Error', message: err.message })
+    } finally {
+      // Both success and error paths end as the admin, never as the new user.
+      await restoreAdminSession()
     }
   }
 
@@ -121,10 +154,16 @@ export function UsuariosTable() {
     setDeleteConfirmId(null)
     
     try {
-      // Step 1: Delete from Authentication Users via edge function
-      const fnResponse = await fetch('https://ym5zuqiu.functions.insforge.app/delete-auth-user', {
+      // Step 1: Delete the auth user via the Next.js API route (ADMIN-checked)
+      const token = getSessionToken()
+      if (!token) {
+        notifications.show({ color: 'red', title: 'Error', message: 'Sesión inválida, volvé a iniciar sesión' })
+        return
+      }
+
+      const fnResponse = await fetch('/api/delete-auth-user', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({ userId: id })
       })
 
@@ -136,11 +175,17 @@ export function UsuariosTable() {
       }
       
       // Step 2: Delete from profiles table
-      await database
+      const { error: delError } = await database
         .from('profiles')
         .delete()
         .eq('id', id)
-      
+
+      if (delError) {
+        console.error('Error deleting profile row:', delError)
+        notifications.show({ color: 'red', title: 'Error', message: `Usuario eliminado, pero no se pudo eliminar el perfil: ${delError.message}` })
+        return
+      }
+
       notifications.show({ color: 'green', title: 'Éxito', message: 'Usuario eliminado correctamente' })
       fetchProfiles()
     } catch (err) {

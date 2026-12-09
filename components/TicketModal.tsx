@@ -542,6 +542,50 @@ export function TicketModal({
                 </Button>
               </>
             )}
+            {mode === 'edit' && ticket && ticket.status !== 'completed' && (
+              <>
+                {!isCashRegisterOpen && (
+                  <Text c="red" fw={600} size="sm" ta="center">
+                    No se puede cobrar porque no hay caja abierta
+                  </Text>
+                )}
+                <Button
+                  color="blue"
+                  variant="filled"
+                  fullWidth
+                  size="sm"
+                  disabled={!isCashRegisterOpen || !hasValidAmount}
+                  onClick={async () => {
+                    if (!ticket) return
+                    // Save any changes (items, payment method, total) + mark as completed
+                    const itemPayload = items.map(({ id, service_id, unit_price, subtotal, is_extra, custom_name, staff_id }) => ({
+                      service_id,
+                      unit_price,
+                      subtotal,
+                      is_extra,
+                      custom_name,
+                      staff_id: staff_id || null
+                    }))
+                    const result = await updateTicket(ticket.id, {
+                      payment_method: paymentMethod,
+                      total_amount: total,
+                      status: 'completed',
+                      items: itemPayload
+                    })
+                    if (!result.error) {
+                      // Refresh cash register for today
+                      const today = dayjs().format('YYYY-MM-DD')
+                      await fetchOrCreateRegister(today)
+                      await refreshRegister(today)
+                      onTicketUpdated?.()
+                      onClose()
+                    }
+                  }}
+                >
+                  Cobrar
+                </Button>
+              </>
+            )}
           </Stack>
         ) : (
           <Group justify="space-between">

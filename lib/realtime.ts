@@ -1,182 +1,188 @@
-import { io, type Socket } from 'socket.io-client'
+// Realtime layer backed by Supabase `postgres_changes` channels.
+// Public API: connect/disconnect/subscribe/unsubscribe/on/off plus the
+// `isConnected` and `connectionState` getters. The old socket.io wrapper's
+// `once`, `publish` and `updateAuth` members are intentionally removed —
+// postgres_changes is read-only server->client and supabase-js manages
+// auth and reconnection on its own.
+import type { RealtimeChannel } from '@supabase/supabase-js'
+import { client } from './client'
 
-const BASE_URL = 'https://ym5zuqiu.us-east.insforge.app'
-const ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3OC0xMjM0LTU2NzgtOTBhYi1jZGVmMTIzNDU2NzgiLCJlbWFpbCI6ImFub25AaW5zZm9yZ2UuY29tIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzY4NjcwNTB9.0FLfMLjkOHiodDQB7gRhQBbiZXe7Yh_EybWelvMJ6nE'
+type EventHandler = (...args: unknown[]) => void
+
+export interface SubscribeResult {
+  ok: boolean
+  channel: string
+  error?: { code: string; message: string }
+}
+
+// 'appointments' -> 'appointment', 'blocked_slots' -> 'blocked_slot', 'staff' -> 'staff'
+const singular = (table: string) => table.endsWith('s') ? table.slice(0, -1) : table
+
+const TIMEOUT_MS = 10000
 
 class RealtimeClient {
-  private socket: Socket | null = null
+  private channels = new Map<string, RealtimeChannel>()
+  private eventListeners = new Map<string, Set<EventHandler>>()
+  private connected = false
   private connectPromise: Promise<void> | null = null
-  private subscribedChannels = new Set<string>()
-  private eventListeners = new Map<string, Set<(...args: any[]) => void>>()
-  private token: string | null = null
 
+  // Establishes the realtime connection. Rejects on CHANNEL_ERROR/TIMED_OUT
+  // (or a 10s timeout) so callers' try/catch actually observes failures.
   async connect(): Promise<void> {
-    if (this.socket?.connected) return
+    if (this.connected) return
     if (this.connectPromise) return this.connectPromise
-
-    this.connectPromise = new Promise((resolve, reject) => {
-      this.socket = io(BASE_URL, {
-        transports: ['websocket', 'polling'],
-        auth: { token: this.token ?? ANON_KEY },
-        reconnection: true,
-        reconnectionAttempts: Infinity,
-        reconnectionDelay: 1000,
-        reconnectionDelayMax: 5000,
-      })
-
-      let initialConnection = true
-      const timeout = setTimeout(() => {
-        if (initialConnection) {
-          initialConnection = false
-          this.connectPromise = null
-          this.socket?.disconnect()
-          this.socket = null
-          reject(new Error('Connection timeout after 10000ms'))
-        }
-      }, 10000)
-
-      this.socket.on('connect', () => {
-        clearTimeout(timeout)
-        // Re-subscribe all channels on (re)connect
-        for (const channel of this.subscribedChannels) {
-          this.socket!.emit('realtime:subscribe', { channel })
-        }
-        this.notifyListeners('connect')
-        if (initialConnection) {
-          initialConnection = false
-          this.connectPromise = null
-          resolve()
-        }
-      })
-
-      this.socket.on('connect_error', (error) => {
-        clearTimeout(timeout)
-        this.notifyListeners('connect_error', error)
-        if (initialConnection) {
-          initialConnection = false
-          this.connectPromise = null
-          reject(error)
-        }
-      })
-
-      this.socket.on('disconnect', (reason) => {
-        this.notifyListeners('disconnect', reason)
-      })
-
-      this.socket.on('realtime:error', (error) => {
-        this.notifyListeners('error', error)
-      })
-
-      // Forward all other server events (INSERT_appointment, etc.)
-      this.socket.onAny((event, message) => {
-        if (event === 'realtime:error') return
-        this.notifyListeners(event, message)
-      })
+    this.connectPromise = this.openConnection().finally(() => {
+      this.connectPromise = null
     })
-
     return this.connectPromise
   }
 
-  disconnect(): void {
-    if (this.socket) {
-      this.socket.disconnect()
-      this.socket = null
-    }
-    this.subscribedChannels.clear()
+  private async openConnection(): Promise<void> {
+    // postgres_changes channels handle connect/reconnect internally; probe with
+    // a throwaway channel to observe the first status callback.
+    const probe = client.channel('connection_probe')
+    const result = await new Promise<{ ok: boolean; error?: string }>((resolve) => {
+      let settled = false
+      const finish = (outcome: { ok: boolean; error?: string }) => {
+        if (settled) return
+        settled = true
+        if (timeoutId) clearTimeout(timeoutId)
+        resolve(outcome)
+      }
+      const timeoutId = setTimeout(
+        () => finish({ ok: false, error: `Connection timeout after ${TIMEOUT_MS}ms` }),
+        TIMEOUT_MS
+      )
+      probe.subscribe((status) => {
+        if (status === 'SUBSCRIBED') finish({ ok: true })
+        else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          finish({ ok: false, error: `Realtime ${status} while connecting` })
+        }
+      })
+    })
+    try { await client.removeChannel(probe) } catch { /* already closed */ }
+    if (!result.ok) throw new Error(result.error ?? 'Realtime connection failed')
+    this.connected = true
   }
 
-  async subscribe(channel: string): Promise<{ ok: boolean; channel: string; error?: { code: string; message: string } }> {
-    if (this.subscribedChannels.has(channel)) {
-      return { ok: true, channel }
+  async disconnect(): Promise<void> {
+    // Snapshot channels and clear state SYNCHRONOUSLY first so a re-running
+    // setup can't have its fresh state wiped by this stale in-flight disconnect.
+    const snapshot = [...this.channels.values()]
+    this.channels.clear()
+    this.eventListeners.clear()
+    this.connected = false
+    for (const channel of snapshot) {
+      try { await client.removeChannel(channel) } catch { /* channel already closed */ }
     }
-    if (!this.socket?.connected) {
-      try {
-        await this.connect()
-      } catch (error) {
-        const message = error instanceof Error ? error.message : 'Connection failed'
-        return { ok: false, channel, error: { code: 'CONNECTION_FAILED', message } }
+    try { await client.realtime.disconnect() } catch { /* already disconnected */ }
+  }
+
+  // Subscribe to a public table. Resolves with the same { ok, channel, error }
+  // shape the old socket.io wrapper returned. Emits the singular event
+  // ('INSERT_appointment') for every table and the bare verb ('INSERT') only
+  // for blocked_slots — the only table app/providers.tsx listens on bare verbs.
+  async subscribe(table: string): Promise<SubscribeResult> {
+    const existing = this.channels.get(table)
+    if (existing) {
+      // A cached channel may have failed previously — only report success if
+      // it actually joined. A wedged channel is dropped (removed from supabase
+      // and the map) so the NEXT subscribe() creates a fresh one.
+      const joined = existing.state === 'joined'
+      if (!joined) {
+        this.channels.delete(table)
+        try { await client.removeChannel(existing) } catch { /* already closed */ }
+      }
+      return {
+        ok: joined,
+        channel: table,
+        error: joined ? undefined : { code: 'NOT_JOINED', message: 'channel not joined' }
       }
     }
-    return new Promise((resolve) => {
-      this.socket!.emit('realtime:subscribe', { channel }, (response: any) => {
-        if (response?.ok) {
-          this.subscribedChannels.add(channel)
+
+    try {
+      await this.connect()
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Connection failed'
+      return { ok: false, channel: table, error: { code: 'CONNECTION_FAILED', message } }
+    }
+
+    const event = singular(table)
+    const channel = client
+      .channel(`${table}_changes`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table },
+        (payload) => {
+          const type = payload.eventType as string
+          const row = ((payload.eventType === 'DELETE' ? payload.old : payload.new) ?? null) as Record<string, unknown> | null
+          this.emit(`${type}_${event}`, row)
+          if (table === 'blocked_slots') this.emit(type, row)
         }
-        resolve(response || { ok: true, channel })
+      )
+
+    // Keep the channel registered before awaiting status so supabase-js's
+    // auto-rejoin behavior stays untouched on failures.
+    this.channels.set(table, channel)
+
+    return new Promise<SubscribeResult>((resolve) => {
+      let settled = false
+      const finish = (outcome: SubscribeResult) => {
+        if (settled) return
+        settled = true
+        if (timeoutId) clearTimeout(timeoutId)
+        resolve(outcome)
+      }
+      const timeoutId = setTimeout(
+        () => {
+          console.error('realtime subscribe timeout:', table)
+          finish({ ok: false, channel: table, error: { code: 'SUBSCRIBE_TIMEOUT', message: `Subscription timeout on ${table}` } })
+        },
+        TIMEOUT_MS
+      )
+      channel.subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          console.log(`[realtime] subscribed to ${table}`)
+          finish({ ok: true, channel: table })
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          console.error(`[realtime] channel error on ${table}`)
+          finish({ ok: false, channel: table, error: { code: status, message: `Channel ${status} on ${table}` } })
+        }
       })
     })
   }
 
-  unsubscribe(channel: string): void {
-    this.subscribedChannels.delete(channel)
-    if (this.socket?.connected) {
-      this.socket.emit('realtime:unsubscribe', { channel })
+  async unsubscribe(table: string): Promise<void> {
+    const channel = this.channels.get(table)
+    if (!channel) return
+    this.channels.delete(table)
+    try { await client.removeChannel(channel) } catch { /* already closed */ }
+  }
+
+  private emit(event: string, ...args: unknown[]) {
+    const handlers = this.eventListeners.get(event)
+    if (!handlers) return
+    for (const handler of handlers) {
+      try { handler(...args) } catch (err) { console.error(`[realtime] handler error for ${event}:`, err) }
     }
   }
 
-  on(event: string, callback: (...args: any[]) => void): void {
-    if (!this.eventListeners.has(event)) {
-      this.eventListeners.set(event, new Set())
-    }
-    this.eventListeners.get(event)!.add(callback)
+  on(event: string, handler: EventHandler): () => void {
+    if (!this.eventListeners.has(event)) this.eventListeners.set(event, new Set())
+    this.eventListeners.get(event)!.add(handler)
+    return () => this.off(event, handler)
   }
 
-  off(event: string, callback: (...args: any[]) => void): void {
-    const listeners = this.eventListeners.get(event)
-    if (listeners) {
-      listeners.delete(callback)
-      if (listeners.size === 0) {
-        this.eventListeners.delete(event)
-      }
-    }
-  }
-
-  once(event: string, callback: (...args: any[]) => void): void {
-    const wrapper = (payload: any) => {
-      this.off(event, wrapper)
-      callback(payload)
-    }
-    this.on(event, wrapper)
-  }
-
-  async publish(channel: string, event: string, payload: any): Promise<void> {
-    if (!this.socket?.connected) {
-      throw new Error('Not connected to realtime server. Call connect() first.')
-    }
-    this.socket.emit('realtime:publish', { channel, event, payload })
-  }
-
-  updateAuth(token: string | null): void {
-    this.token = token
-    if (this.socket) {
-      this.socket.auth = { token: token ?? ANON_KEY }
-      if (this.socket.connected || this.connectPromise) {
-        this.socket.disconnect()
-        this.socket.connect()
-      }
-    }
+  off(event: string, handler: EventHandler): void {
+    this.eventListeners.get(event)?.delete(handler)
   }
 
   get isConnected(): boolean {
-    return this.socket?.connected ?? false
+    return this.connected && client.realtime.isConnected()
   }
 
   get connectionState(): string {
-    if (!this.socket) return 'disconnected'
-    if (this.socket.connected) return 'connected'
-    return 'connecting'
-  }
-
-  private notifyListeners(event: string, payload?: any): void {
-    const listeners = this.eventListeners.get(event)
-    if (!listeners) return
-    for (const cb of listeners) {
-      try {
-        cb(payload)
-      } catch (err) {
-        console.error(`Error in ${event} callback:`, err)
-      }
-    }
+    return client.realtime.connectionState()
   }
 }
 

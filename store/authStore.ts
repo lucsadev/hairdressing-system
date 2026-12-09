@@ -1,5 +1,6 @@
 import { create } from 'zustand'
-import { auth, setSessionToken, setAuthCookie, database, storeCredentials, clearCredentials, reauthenticate, hasStoredCredentials } from '@/lib/insforge'
+import { auth, setSessionToken, setAuthCookie, database, storeCredentials, clearCredentials, reauthenticate, hasStoredCredentials } from '@/lib/supabase'
+import { client } from '@/lib/client'
 
 const SESSION_KEY = 'krear_session'
 
@@ -201,8 +202,27 @@ signIn: async (email: string, password: string) => {
       }
 
       if (user) {
+        // New tab/window (no sessionStorage flag): don't auto-login this tab.
+        // Do NOT call client.auth.signOut() here — that would revoke the
+        // session shared with the other tabs and log them out too.
+        const hasSession = typeof sessionStorage !== 'undefined' && sessionStorage.getItem(SESSION_KEY) === 'active'
+        if (!hasSession) {
+          set({ user: null, initialized: true, sessionExpired: false })
+          return
+        }
+
         // Mark this tab session so refresh vs. new-tab works
         try { sessionStorage.setItem(SESSION_KEY, 'active') } catch {}
+
+        // Hydrate the in-memory session token (module state in lib/supabase.ts)
+        // so getSessionToken() works right after a hard refresh instead of
+        // staying null until the re-auth interval fires.
+        try {
+          const { data: { session } } = await client.auth.getSession()
+          if (session) setSessionToken(session.access_token, session.refresh_token)
+        } catch (sessionErr) {
+          console.error('Session hydrate error in initAuth:', sessionErr)
+        }
 
         // Fetch role from profiles
         try {

@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { Box, Table, TextInput, Button, Group, Title, ActionIcon, Modal, Stack, Text, Select, NumberInput, Checkbox, Textarea } from '@mantine/core'
 import { useMediaQuery } from '@mantine/hooks'
 import { useDisclosure } from '@mantine/hooks'
-import { database } from '@/lib/insforge'
+import { database } from '@/lib/supabase'
 import { IconPlus } from '@tabler/icons-react'
 
 interface Supplier {
