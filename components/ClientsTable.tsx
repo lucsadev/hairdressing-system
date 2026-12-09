@@ -5,7 +5,7 @@ import { Box, Table, TextInput, Button, Group, Title, ActionIcon, Modal, Stack }
 import { notifications } from '@mantine/notifications'
 import { useMediaQuery } from '@mantine/hooks'
 import { useDisclosure } from '@mantine/hooks'
-import { database } from '@/lib/insforge'
+import { database } from '@/lib/supabase'
 import { IconPlus, IconSearch } from '@tabler/icons-react'
 import { useAppointmentStore, Client } from '@/store/appointmentStore'
 import dayjs from 'dayjs'

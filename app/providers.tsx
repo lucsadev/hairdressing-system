@@ -3,7 +3,7 @@
 import { useEffect, useCallback } from 'react'
 import { useAuthStore } from '@/store/authStore'
 import { useAppointmentStore } from '@/store/appointmentStore'
-import { realtime, hasStoredCredentials, reauthenticate } from '@/lib/insforge'
+import { realtime, hasStoredCredentials, reauthenticate } from '@/lib/supabase'
 
 const TOKEN_REFRESH_INTERVAL = 5 * 60 * 1000 // 5 minutes
 

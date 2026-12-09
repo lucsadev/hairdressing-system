@@ -41,7 +41,7 @@ import { TicketModal } from "./TicketModal";
 import { useAuthStore } from "@/store/authStore";
 import { useSettingsStore } from "@/store/settingsStore";
 import { toArgentinaDate, parseLocalTime, formatShortLocalDate, addDays } from "@/store/dateUtils";
-import { database } from "@/lib/insforge";
+import { database } from "@/lib/supabase";
 
 dayjs.locale(es);
 

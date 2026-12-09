@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import dayjs from 'dayjs'
-import { database } from '@/lib/insforge'
+import { database } from '@/lib/supabase'
 import { useAuthStore } from '@/store/authStore'
 import { getDayRangeUTC, parseLocalTime } from './dateUtils'
 

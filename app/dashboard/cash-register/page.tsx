@@ -11,7 +11,7 @@ import { useDisclosure } from '@mantine/hooks'
 import { useMediaQuery } from '@mantine/hooks'
 import { IconPlus, IconCash, IconCreditCard, IconArrowUpRight, IconArrowDownRight, IconEdit } from '@tabler/icons-react'
 import { useCashRegisterStore, EXPENSE_CATEGORIES } from '@/store/cashRegisterStore'
-import { database } from '@/lib/insforge'
+import { database } from '@/lib/supabase'
 import dayjs from 'dayjs'
 
 function CashRegisterContent() {

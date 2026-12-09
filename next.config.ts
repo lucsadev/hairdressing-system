@@ -5,7 +5,7 @@ const nextConfig: NextConfig = {
   turbopack: {
     root: process.cwd(),
   },
-  serverExternalPackages: ['@insforge/sdk'],
+  serverExternalPackages: ['@supabase/supabase-js'],
   // Exclude edge functions from Next.js build
   webpack: (config, { isServer }) => {
     if (!isServer) {

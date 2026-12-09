@@ -4,91 +4,55 @@ globs: *
 alwaysApply: true
 ---
 
-# InsForge SDK Documentation - Overview
+# Supabase Stack - Overview
 
-## What is InsForge?
+## What is Supabase?
 
 Backend-as-a-service (BaaS) platform providing:
 
 - **Database**: PostgreSQL with PostgREST API
-- **Authentication**: Email/password + OAuth (Google, GitHub)
+- **Authentication**: Email/password via Supabase Auth
 - **Storage**: File upload/download
-- **AI**: OpenRouter key provisioning and model catalog for direct OpenAI-compatible integrations
-- **Functions**: Serverless function deployment
-- **Realtime**: WebSocket pub/sub (database + client events)
+- **Realtime**: PostgreSQL change data capture (`postgres_changes`)
 
-## Installation
+## Setup
 
-The following is a step-by-step guide to installing and using the InsForge TypeScript SDK for Web applications. If you are building other types of applications, please refer to:
-- [Swift SDK documentation](/sdks/swift/overview) for iOS, macOS, tvOS, and watchOS applications.
-- [Kotlin SDK documentation](/sdks/kotlin/overview) for Android applications.
-- [REST API documentation](/sdks/rest/overview) for direct HTTP API access.
-
-### 🚨 CRITICAL: Follow these steps in order
-
-### Step 1: Download Template
-
-Use the `download-template` MCP tool to create a new project with your backend URL and anon key pre-configured.
-
-### Step 2: Install SDK
+### Step 1: Install the SDK (pinned)
 
 ```bash
-npm install @insforge/sdk@latest
+npm install @supabase/supabase-js@2.120.0
 ```
 
-### Step 3: Create SDK Client
+Package manager: **npm** — do not introduce pnpm/yarn lockfiles.
 
-You must create a client instance using `createClient()` with your base URL and anon key:
-
-```javascript
-import { createClient } from '@insforge/sdk';
-
-const client = createClient({
-  baseUrl: 'https://your-app.region.insforge.app',  // Your InsForge backend URL
-  anonKey: 'your-anon-key-here'       // Get this from backend metadata
-});
+### Step 2: Environment variables (`.env.local`)
 
 ```
+NEXT_PUBLIC_SUPABASE_URL=...
+NEXT_PUBLIC_SUPABASE_ANON_KEY=...
+# Server-only (route handlers / proxy) — never prefix with NEXT_PUBLIC_
+SUPABASE_SERVICE_ROLE_KEY=...
+```
 
-**API BASE URL**: Your API base URL is `https://your-app.region.insforge.app`.
+Required project setting: Auth → Confirm email OFF (no SMTP configured); if ON, admin-created users cannot sign in until confirmed.
 
-## Getting Detailed Documentation
+### Step 3: Client and facade
 
-### 🚨 CRITICAL: Always Fetch Documentation Before Writing Code
+- `lib/client.ts` — the single shared `createClient` instance; auth session, queries and realtime all share its auth state (never create a second client).
+- `lib/supabase.ts` — app facade: `auth` (signUp / signInWithPassword / signOut / getCurrentUser), `database.from(...)`, session helpers (`getSessionToken`, `setSessionToken`, `setAuthCookie`), silent re-auth (`storeCredentials` / `clearCredentials` / `hasStoredCredentials` / `reauthenticate`) and the re-exported `realtime`.
+- `lib/realtime.ts` — realtime layer on `postgres_changes` channels (`${table}_changes`). Emits `${TYPE}_${singular}` events for every table plus bare `INSERT`/`UPDATE`/`DELETE` only for `blocked_slots`.
+- `proxy.ts` — Next.js proxy: reads the `supabase-token` cookie (`{ access }`) and validates it with `client.auth.getUser(token)`.
+- `app/api/delete-auth-user/route.ts` — admin-only route that deletes an auth user (bearer token + `profiles.role = 'ADMIN'`, then `admin.deleteUser` with the service role key).
 
-InsForge provides official SDKs and REST APIs, use them to interact with InsForge services from your application code.
+## Documentation
 
-- [TypeScript SDK](/sdks/typescript/overview) - JavaScript/TypeScript
-- [Swift SDK](/sdks/swift/overview) - iOS, macOS, tvOS, and watchOS
-- [Kotlin SDK](/sdks/kotlin/overview) - Android and Kotlin Multiplatform
-- [REST API](/sdks/rest/overview) - Direct HTTP API access
-
-Before writing or editing any InsForge integration code, you **MUST** call the `fetch-docs` or `fetch-sdk-docs` MCP tool to get the latest SDK documentation. This ensures you have accurate, up-to-date implementation patterns.
-
-### Use the InsForge `fetch-docs` MCP tool to get specific SDK documentation:
-
-Available documentation types:
-
-- `"instructions"` - Essential backend setup (START HERE)
-- `"real-time"` - Real-time pub/sub (database + client events) via WebSockets
-- `"db-sdk-typescript"` - Database operations with TypeScript SDK
-- **Authentication** - Choose based on implementation:
-  - `"auth-sdk-typescript"` - TypeScript SDK methods for custom auth flows
-  - `"auth-components-react"` - Pre-built auth UI for React+Vite (single-page app)
-  - `"auth-components-react-router"` - Pre-built auth UI for React(Vite+React Router) (multi-page app)
-  - `"auth-components-nextjs"` - Pre-built auth UI for Next.js (SSR app)
-- `"storage-sdk"` - File storage operations
-- `"functions-sdk"` - Serverless functions invocation
-- `"ai-integration-sdk"` - AI integration with the provisioned OpenRouter key and OpenAI SDK
-- `"deployment"` - Deploy frontend applications via MCP tool
-- `"payments"` - Stripe Checkout, Billing Portal, webhook projections, and fulfillment patterns
+Before writing or changing Supabase code, fetch current docs (docs pages accept a `.md` suffix) and check the changelog for breaking changes — see the `supabase` skill.
 
 ## Current Project State
 
 ### Project: Krear (Peluquería)
 
-**Backend URL**: `https://ym5zuqiu.us-east.insforge.app`
-**Anon Key**: Configured in `.env.local`
+**Backend**: Supabase — URL and anon key in `.env.local`
 
 ### Features Implemented:
 
@@ -104,7 +68,7 @@ Available documentation types:
    - Blocked slots render as gray boxes with striped pattern (45°)
    - Resize handles to extend blocked range
    - Delete button to remove blocks
-   - RLS disabled for internal app
+   - `blocked_slots`: RLS disabled for internal app
 
 3. ✅ **Mobile Optimizations**
    - Header: smaller logo (28x24), "Peluquería Krear" title
@@ -116,7 +80,7 @@ Available documentation types:
    - Table: `profiles` (id, email, full_name, phone, role)
    - Role values: ADMIN, USER (constraint in DB)
    - Create user flow: auth.signUp() → creates Auth user → inserts profile
-   - Page: `/dashboard/usuarios`
+   - Page: `/dashboard/users`
    - Uses SegmentedControl for role selection (Usuario/Administrador)
 
 5. ✅ **Ticket Modal**
@@ -217,7 +181,7 @@ CREATE TABLE orders (
   created_at TIMESTAMPTZ DEFAULT now()
 );
 
--- RLS disabled for internal app
+-- RLS disabled for internal app (suppliers, orders)
 ALTER TABLE suppliers DISABLE ROW LEVEL SECURITY;
 ALTER TABLE orders DISABLE ROW LEVEL SECURITY;
 
@@ -232,9 +196,62 @@ CREATE TABLE profiles (
 );
 ```
 
+```sql
+-- Profiles RLS hardening (applied 2026-12-08)
+-- drop all existing profiles policies (including profiles_all)
+drop policy if exists profiles_select on public.profiles;
+drop policy if exists profiles_insert on public.profiles;
+drop policy if exists profiles_update on public.profiles;
+drop policy if exists profiles_delete on public.profiles;
+drop policy if exists profiles_all on public.profiles;
+
+-- SELECT: own row, or any row if caller is ADMIN
+create policy profiles_select on public.profiles for select to authenticated
+using ((select auth.uid()) = id
+       or coalesce((select p.role from public.profiles p where p.id = auth.uid()), '') = 'ADMIN');
+
+-- INSERT: self-registration style (own id, role USER) OR admin creating users
+create policy profiles_insert_self on public.profiles for insert to authenticated
+with check ((select auth.uid()) = id and role = 'USER');
+create policy profiles_insert_admin on public.profiles for insert to authenticated
+with check (coalesce((select p.role from public.profiles p where p.id = auth.uid()), '') = 'ADMIN');
+
+-- UPDATE: own row (role changes still guarded by trigger) OR admin
+create policy profiles_update on public.profiles for update to authenticated
+using ((select auth.uid()) = id
+       or coalesce((select p.role from public.profiles p where p.id = auth.uid()), '') = 'ADMIN')
+with check ((select auth.uid()) = id
+       or coalesce((select p.role from public.profiles p where p.id = auth.uid()), '') = 'ADMIN');
+
+-- DELETE: own row OR admin
+create policy profiles_delete on public.profiles for delete to authenticated
+using ((select auth.uid()) = id
+       or coalesce((select p.role from public.profiles p where p.id = auth.uid()), '') = 'ADMIN');
+
+CREATE OR REPLACE FUNCTION public.protect_profile_role()
+ RETURNS trigger
+ LANGUAGE plpgsql
+AS $function$
+begin
+  if new.role is distinct from old.role then
+    if coalesce(current_setting('request.jwt.claims', true)::json->>'role', '') <> 'service_role'
+       and coalesce((select role from public.profiles where id = auth.uid()), '') <> 'ADMIN' then
+      raise exception 'only admins can change roles';
+    end if;
+  end if;
+  return new;
+end $function$;
+
+CREATE TRIGGER protect_profile_role BEFORE UPDATE OF role ON public.profiles FOR EACH ROW EXECUTE FUNCTION protect_profile_role();
+```
+
 ### Files Reference:
 
-- `lib/insforge.ts` - SDK client with Proxy for dynamic auth
+- `lib/supabase.ts` - Auth/database/realtime facade + session helpers
+- `lib/client.ts` - Shared Supabase client (single instance)
+- `lib/realtime.ts` - postgres_changes realtime layer
+- `proxy.ts` - Auth middleware (cookie validation)
+- `app/api/delete-auth-user/route.ts` - Admin-only auth user deletion
 - `app/providers.tsx` - Auth + Realtime setup
 - `store/appointmentStore.ts` - State management (appointments, services, staff, clients, blockedSlots, tickets)
 - `store/dateUtils.ts` - Date helpers
@@ -256,7 +273,7 @@ CREATE TABLE profiles (
 -- staff: RLS disabled
 -- clients: RLS disabled
 -- blocked_slots: RLS disabled
--- profiles: RLS disabled
+-- profiles: RLS enabled — select/insert/update/delete policies TO authenticated (own-row or ADMIN) + protect_profile_role trigger (BEFORE UPDATE OF ROLE)
 -- tickets: RLS disabled
 -- ticket_items: RLS disabled
 -- suppliers: RLS disabled
@@ -264,50 +281,8 @@ CREATE TABLE profiles (
 ```
 
 ### Realtime Channels:
-- appointments, appointments:%
-- clients, clients:%
-- services, services:%
-- staff, staff:%
-- blocked_slots
-- profiles
-- tickets (for future sync)
-
-Available feature types:
-- `db` - Database operations
-- `storage` - File storage operations
-- `functions` - Serverless functions invocation
-- `auth` - User authentication
-- `ai` - AI integration with the provisioned OpenRouter key and OpenAI SDK
-- `realtime` - Real-time pub/sub (database + client events) via WebSockets
-- `payments` - Stripe Checkout and Billing Portal with webhook-based fulfillment
-
-Available languages:
-- `typescript` - JavaScript/TypeScript SDK
-- `swift` - Swift SDK (for iOS, macOS, tvOS, and watchOS)
-- `kotlin` - Kotlin SDK (for Android and JVM applications)
-- `rest-api` - REST API
-
-Payments currently has TypeScript SDK docs only. Use the Payments API reference for non-TypeScript clients.
-
-## When to Use SDK vs MCP Tools
-
-### Always SDK for Application Logic:
-
-- Authentication (register, login, logout, profiles)
-- Database CRUD (select, insert, update, delete)
-- Storage operations (upload, download files)
-- AI integration via the provisioned OpenRouter key with the OpenAI SDK or OpenRouter HTTP API
-- Serverless function invocation
-- Payments checkout and customer portal session creation
-
-### Use MCP Tools for Infrastructure:
-
-- Project scaffolding (`download-template`) - Download starter templates with InsForge integration
-- Backend setup and metadata (`get-backend-metadata`)
-- Database schema management (`run-raw-sql`, `get-table-schema`)
-- Storage bucket creation (`create-bucket`, `list-buckets`, `delete-bucket`)
-- Serverless function deployment (`create-function`, `update-function`, `delete-function`)
-- Frontend deployment (`create-deployment`) - Deploy frontend apps to InsForge hosting
+- One `${table}_changes` channel per table: appointments, clients, services, staff, blocked_slots
+- Events: `INSERT_appointment` / `UPDATE_client` / ... for every table; bare `INSERT` / `UPDATE` / `DELETE` only for blocked_slots
 
 ## Important Notes
 
@@ -319,3 +294,5 @@ Payments currently has TypeScript SDK docs only. Use the Payments API reference 
    - Problem: Turnos se posicionaban fuera de las celdas con intervalo de 30 min
    - Root cause: ConTAINER height (1250px), CELLS height (25px) y DIVISOR (720) no coincidían
    - Fix: Contenedor 750px, celdas 30px, divisor 750 → todo alineado para 25 slots de 30 min (09:00-21:00)
+
+6. Deleted auth users keep valid JWTs until expiry (~1h); refresh tokens die immediately.
