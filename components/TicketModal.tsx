@@ -59,6 +59,7 @@ export function TicketModal({
 }: TicketModalProps) {
   const { createTicket, updateTicket, services, staff } = useAppointmentStore()
   const { fetchOrCreateRegister, refreshRegister, currentRegister } = useCashRegisterStore()
+  const isCashRegisterOpen = currentRegister?.status === 'open'
   const [saving, setSaving] = useState(false)
   const isMobile = useMediaQuery('(max-width: 500px)')
 
@@ -495,9 +496,9 @@ export function TicketModal({
                   }
                 }}
               >
-                {mode === 'edit' ? 'Actualizar Ticket' : 'Guardar Ticket'}
+                Marcar como Completado
               </Button>
-            </Group>
+            )}
             {mode === 'edit' && ticket && ticket.status !== 'completed' && (
               <>
                 {!isCashRegisterOpen && (
